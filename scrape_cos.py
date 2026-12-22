@@ -98,13 +98,30 @@ def get_command_urls(source):
     return commands
 
 
+CO_LABEL_RE = (r"Commanding\s+Officer\s*:?\s*</strong>\s*:?\s*"
+               r"(.+?)(?:</p>|<br\s*/?>|<strong>)")
+
+
+def commented_out_co(html):
+    """Name the page has hidden in an HTML comment after the CO label, or None.
+
+    NYPD blanks a page between commanders by commenting the old name out
+    ("Commanding Officer:</strong> <!--Captain Jane Doe-->"). That is a page with
+    no CO posted, not a parse failure.
+    """
+    m = re.search(CO_LABEL_RE, html, re.IGNORECASE | re.DOTALL)
+    if not m:
+        return None
+    c = re.search(r"<!--(.*?)-->", m.group(1), re.DOTALL)
+    return re.sub(r"\s+", " ", c.group(1)).strip() if c else None
+
+
 def extract_co(html):
     """Extract CO rank and name from a command page."""
-    m = re.search(
-        r"Commanding\s+Officer:\s*</strong>\s*(.+?)(?:</p>|<br\s*/?>|<strong>)",
-        html,
-        re.IGNORECASE | re.DOTALL,
-    )
+    # The colon is usually inside the <strong> tag ("Commanding Officer:</strong>")
+    # but some pages put it after ("Commanding Officer</strong>: Captain ..."):
+    # PSA 9 on 2026-12-21 read as blank for that reason. Accept either.
+    m = re.search(CO_LABEL_RE, html, re.IGNORECASE | re.DOTALL)
     if m:
         text = clean_text(m.group(1))
         return parse_rank_name(text)
@@ -145,6 +162,7 @@ def main():
 
     results = []
     errors = []
+    blanks = []   # pages with no CO posted (name commented out)
 
     for i, cmd in enumerate(all_commands):
         try:
@@ -154,8 +172,13 @@ def main():
             if name:
                 print(f"  {cmd['command']:30s}  {rank or '?':20s}  {name}")
             else:
-                print(f"  {cmd['command']:30s}  ** could not parse **")
-                errors.append(cmd["command"])
+                hidden = commented_out_co(html)
+                if hidden is not None:
+                    print(f"  {cmd['command']:30s}  ** blank on page ** (commented out: {hidden})")
+                    blanks.append(cmd["command"])
+                else:
+                    print(f"  {cmd['command']:30s}  ** could not parse **")
+                    errors.append(cmd["command"])
 
             results.append({
                 "command": cmd["command"],
@@ -198,6 +221,8 @@ def main():
     if n_ok < 90:
         print(f"\nFATAL: only {n_ok}/99 parsed — page structure may have changed; not exiting 0")
         raise SystemExit(1)
+    if blanks:
+        print(f"\nBlank on page (no CO posted): {', '.join(blanks)}")
     if errors:
         print(f"\nErrors ({len(errors)}):")
         for e in errors[:10]:
